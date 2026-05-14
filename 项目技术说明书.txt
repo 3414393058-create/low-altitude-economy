@@ -1,0 +1,467 @@
+═══════════════════════════════════════════════════════════════
+  低空飞行器运输调度与计费模拟平台
+  Low-Altitude UAV Transport Scheduling & Billing Simulation Platform
+═══════════════════════════════════════════════════════════════
+
+版本: 1.0.0
+许可: MIT
+作者: 操作员系统
+
+───────────────────────────────────────────────────────────────
+一、项目概述
+───────────────────────────────────────────────────────────────
+
+本系统是一个全栈 Web 应用，模拟低空飞行器（无人机）在城市空域中执行
+货物运输任务的全过程。核心能力包括：
+
+  ● 可视化地图交互 —— 基于 OpenStreetMap 瓦片，支持 GeoJSON 图层叠加
+  ● 飞行器台账管理 —— 支持 14+ 参数的飞行器实体 CRUD
+  ● 多维度智能计费 —— 五维环境因子 × 时效加急 × 物理约束校验
+  ● 物理级飞行模拟 —— 三段式（加速/巡航/减速）受力仿真引擎
+  ● 实时遥测监控 —— Socket.IO 双向通信，6 大类遥测参数面板
+
+系统不接入真实硬件，所有飞行器均为虚拟实体，重点在于地理信息可视化、
+飞行参数编辑、智能计费算法、以及运输过程的实时物理模拟与监控。
+
+───────────────────────────────────────────────────────────────
+二、技术架构
+───────────────────────────────────────────────────────────────
+
+┌──────────────────────────────────────────────────────────────┐
+│                     Browser (React 18 + TypeScript)          │
+│  ┌─────────────┐  ┌───────────────┐  ┌──────────────────┐  │
+│  │ DronePanel  │  │ MissionPanel  │  │   LeafletMap     │  │
+│  │ 飞行器 CRUD │  │ 任务创建/计费 │  │ 底图/标记/轨迹   │  │
+│  └─────────────┘  └───────────────┘  └──────────────────┘  │
+│  ┌──────────────────────────────────────────────────────┐   │
+│  │  ControlBar(控制条) │ MonitorDrawer(遥测侧边栏)        │   │
+│  └──────────────────────────────────────────────────────┘   │
+├──────────────────────────────────────────────────────────────┤
+│           HTTP REST (Express)  │  WebSocket (Socket.IO)      │
+├──────────────────────────────────────────────────────────────┤
+│                     Node.js Express Server                    │
+│  ┌──────────────┐ ┌──────────────┐ ┌────────────────────┐   │
+│  │ drones 路由  │ │ missions 路由│ │ simulation 引擎    │   │
+│  │ CRUD + 验证  │ │ 计费+模拟控制│ │ 物理计算+推送调度   │   │
+│  └──────────────┘ └──────────────┘ └────────────────────┘   │
+│  ┌──────────────┐ ┌──────────────────────────────────────┐   │
+│  │ billing 服务 │ │ physics 服务 (受力/运动/功耗模型)    │   │
+│  └──────────────┘ └──────────────────────────────────────┘   │
+├──────────────────────────────────────────────────────────────┤
+│  MongoDB (可选) / 内存存储降级                                │
+│  ├─ drones 集合: 飞行器实体持久化                             │
+│  └─ missions 集合: 任务记录、飞行轨迹                         │
+└──────────────────────────────────────────────────────────────┘
+
+通信模式:
+  ┌─────────┐  REST CRUD    ┌──────────┐  定时器(1Hz)   ┌────────┐
+  │ 前端 App │◄────────────►│ Express  │◄─────────────►│ Physics │
+  │ (React)  │              │  Server  │                │ Engine  │
+  └────┬─────┘  Socket.IO   └────┬─────┘                └────────┘
+       │       telemetry push    │
+       └─────────────────────────┘
+
+───────────────────────────────────────────────────────────────
+三、技术栈详情
+───────────────────────────────────────────────────────────────
+
+3.1 前端 (client/)
+  ┌────────────────┬──────────────────────────────────────┐
+  │ 框架/库        │ 版本/说明                            │
+  ├────────────────┼──────────────────────────────────────┤
+  │ React          │ 18.3 — 函数组件 + Hooks 模式         │
+  │ TypeScript     │ 5.5 — 严格类型检查, 接口完整定义     │
+  │ Vite           │ 5.4 — 极速 HMR, 代理转发             │
+  │ Ant Design     │ 5.21 — 企业级 UI 组件库              │
+  │ Leaflet        │ 1.9 — 开源二维地图库, OSM 瓦片       │
+  │ react-leaflet  │ 4.2 — Leaflet 的 React 声明式封装    │
+  │ Socket.IO      │ 4.7 — WebSocket 实时通信客户端        │
+
+3.2 后端 (server/)
+  ├────────────────┬──────────────────────────────────────┤
+  │ 框架/库        │ 说明                                 │
+  ├────────────────┼──────────────────────────────────────┤
+  │ Node.js        │ v24 — 运行时                          │
+  │ Express        │ 4.18 — HTTP REST 框架                 │
+  │ Socket.IO      │ 4.7 — WebSocket 服务端推送            │
+  │ Mongoose       │ 8.1 — MongoDB ODM (可选)              │
+  │ uuid           │ 9.0 — 唯一 ID 生成                   │
+  │ cors           │ 2.8 — 跨域处理                        │
+
+3.3 数据库 (可选, 无 MongoDB 自动降级内存存储)
+  ├────────────────┬──────────────────────────────────────┤
+  │ MongoDB        │ 7.x — 文档型 NoSQL                   │
+  │ Mongoose       │ 8.1 — Node.js ODM                    │
+  └────────────────┴──────────────────────────────────────┘
+
+───────────────────────────────────────────────────────────────
+四、环境配置要求
+───────────────────────────────────────────────────────────────
+
+4.1 系统要求
+  ● 操作系统: Windows 10+ / macOS 12+ / Linux (Ubuntu 20.04+)
+  ● 内存: 最低 4GB, 推荐 8GB
+  ● 磁盘: 约 500MB (含 node_modules)
+
+4.2 运行时依赖
+  ● Node.js ≥ 18.x (开发使用 v24.15.0)
+  ● npm ≥ 9.x (随 Node.js 附带)
+  ● MongoDB 7.x (可选，无则自动降级内存模式)
+
+4.3 浏览器要求
+  ● Chrome 90+ / Edge 90+ / Firefox 90+
+  ● 需启用在 JavaScript 和 WebSocket 支持
+
+4.4 端口占用
+  ● 后端 API: 3001
+  ● 前端开发服务器: 5173
+  ● MongoDB: 27017 (可选)
+
+───────────────────────────────────────────────────────────────
+五、数据模型
+───────────────────────────────────────────────────────────────
+
+5.1 飞行器实体 (Drone)
+
+  字段            类型      说明
+  ─────────────────────────────────────────────────
+  id              String    唯一标识, 如 "UAV-001"
+  name            String    显示名称
+  model           String    型号, 如 "HeavyLift X6"
+  maxPayload      Number    最大载重 (kg)
+  cruiseSpeed     Number    巡航速度 (km/h)
+  maxRange        Number    最大航程 (km)
+  batteryCapacity Number    电池总容量 (Wh)
+  hoverPower      Number    悬停功耗 (W)
+  flightPower     Number    巡航功耗 (W)
+  status          Enum      idle | in-flight | charging
+  currentPosition {lng,lat,alt} 当前位置
+  windResistance  Number    抗风等级 (m/s)
+  tempRange       {min,max} 工作温度范围 (°C)
+  mass            Number    飞行器自重 (kg)
+  frontalArea     Number    迎风面积 (m²)
+  dragCoefficient Number    空气阻力系数 (0.2~0.5)
+  thrustMax       Number    最大推力 (N)
+
+5.2 运输任务 (Mission)
+
+  字段            类型      说明
+  ─────────────────────────────────────────────────
+  id              String    唯一标识, 如 "MISS-xxx"
+  droneId         String    分配的飞行器 ID
+  cargoWeight     Number    货物质量 (kg)
+  origin          {lng,lat,alt} 起点坐标
+  destination     {lng,lat,alt} 终点坐标
+  planDistance    Number    等效距离 (km)
+  requiredTime    Number    期望运输时间 (h)
+  environment     Object    环境参数集
+    ├ temperature Number    温度 (°C)
+    ├ humidity    Number    相对湿度 (%)
+    ├ weather     Enum      晴|小雨|大雨|雪|雾|雷暴
+    ├ emiLevel    Enum      无|低|中|高
+    ├ windSpeed   Number    风速 (m/s)
+    └ windDirection Number  风向 (°)
+  costDetail      Object    费用明细
+    ├ base        Number    基础调度费
+    ├ weightCost  Number    重量费
+    ├ distanceCost Number   距离费
+    ├ urgencyFactor Number  时效系数
+    ├ envFactor   Number    环境风险系数
+    └ total       Number    总费用
+  status          Enum      pending|in-progress|completed|cancelled
+  flightPath      Array     飞行轨迹坐标数组
+  simulationState Object    模拟实时状态
+
+───────────────────────────────────────────────────────────────
+六、REST API 接口文档
+───────────────────────────────────────────────────────────────
+
+Base URL: http://localhost:3001/api
+
+6.1 飞行器管理
+
+  GET    /drones              获取所有飞行器
+  GET    /drones/:id          获取指定飞行器
+  POST   /drones              新增飞行器 (body: Drone)
+  PUT    /drones/:id          更新飞行器
+  DELETE /drones/:id          删除飞行器
+
+6.2 任务管理
+
+  GET    /missions             获取所有任务
+  GET    /missions/:id         获取指定任务
+  POST   /missions/calculate   计费试算 (body: 任务参数)
+  POST   /missions             创建任务
+  DELETE /missions/:id         删除任务 (自动停止模拟+释放飞行器)
+
+6.3 模拟控制
+
+  POST   /missions/:id/start  启动模拟
+  POST   /missions/:id/pause  暂停模拟
+  POST   /missions/:id/resume 恢复模拟
+  POST   /missions/:id/reset  重置模拟
+  GET    /missions/active/list 获取活跃模拟列表
+
+6.4 WebSocket 事件
+
+  Client → Server: 自动连接 (Socket.IO)
+  Server → Client:
+    telemetry          飞行器遥测数据 (1 Hz)
+    simulation:stopped 模拟停止通知
+
+───────────────────────────────────────────────────────────────
+七、计费算法详解
+───────────────────────────────────────────────────────────────
+
+7.1 等效距离计算
+
+  水平直线距离: 使用 Haversine 公式 (WGS84 椭球)
+  d = 2R · atan2(√a, √(1-a))
+  其中 a = sin²(Δφ/2) + cos(φ₁)·cos(φ₂)·sin²(Δλ/2)
+
+  等效距离 = 水平直线距离 + |高度差| × 0.5
+  (爬升/下降额外耗能折算系数)
+
+7.2 总费用公式
+
+  Total = (Base + WeightCost + DistanceCost) × UrgencyFactor × EnvFactor
+
+  Base          = 50.00 (固定调度费)
+  WeightCost    = CargoMass(kg) × 8.00 (¥/kg)
+  DistanceCost  = EquivalentDistance(km) × 3.00 (¥/km)
+
+7.3 时效系数 (UrgencyFactor)
+
+  理论最快时间 = 等效距离 / 巡航速度
+
+  若 期望时间 ≥ 理论最快时间:
+    Factor = 1.0 (正常时效)
+
+  若 期望时间 < 理论最快时间:
+    Factor = 1 + (理论最快 - 期望) × 0.8 (加急因子)
+
+  若 期望时间 < 理论最快 × 60%:
+    拒绝任务 (超出物理极限)
+
+7.4 环境风险系数 (EnvFactor)
+
+  EnvFactor = 1 + ΔT + ΔH + ΔW + ΔEMI
+
+  温度偏离 (ΔT):
+    超出工作温度范围 → 直接拒绝
+    温度 >35°C 或 <0°C → +0.15, 否则 0
+
+  湿度 (ΔH):
+    >95% → +0.25
+    >85% → +0.10
+
+  天气 (ΔW):
+    小雨 → +0.10
+    大雨 → +0.25
+    雪   → +0.30
+    雾   → +0.20
+    雷暴 → 直接拒绝
+
+  电磁干扰 (ΔEMI):
+    低 → +0.05
+    中 → +0.15
+    高 → +0.30 (额外 +5% 风险准备金)
+
+───────────────────────────────────────────────────────────────
+八、物理模拟引擎
+───────────────────────────────────────────────────────────────
+
+8.1 飞行阶段模型
+
+  阶段划分:
+    起飞段 (takeoff):  flownDistance < 100m ∧ v < 0.95·v_cruise
+    巡航段 (cruise):   100m ≤ flownDistance ≤ (total - 100m)
+    降落段 (landing):  flownDistance > (total - 100m)
+
+  速度曲线:
+    v ↑
+      │   ╭──────── 巡航恒速 ────────╮
+  v_c │  /                            \
+      │ /  加速段              减速段   \
+    0 │──────────────────────────────────→ s
+      起飞                             降落
+
+8.2 空气动力学模型
+
+  空气密度: ρ = 1.293 × (273.15 / (273.15 + T))   [kg/m³]
+
+  有效空速: v_eff = v_ground + v_wind × cos(θ_wind - θ_heading)
+            (逆风为正, 顺风为负)
+
+  空气阻力: F_drag = 0.5 × ρ × C_d × A × (v_eff)²   [N]
+            遵循 Rayleigh 阻力方程 (v² 项)
+
+  侧向风力: F_cross = 0.5 × ρ × C_d × A × 0.3 × (v_cross)²
+
+  重力分量: F_grav = m_total × g × sin(α_climb)
+            (爬升角由飞行阶段动态决定)
+
+8.3 推力策略
+
+  起飞段: F_thrust = F_thrust_max       (全推力加速)
+  巡航段: F_thrust = F_drag + F_grav     (精准平衡阻力)
+  降落段: F_thrust = max(0, F_drag + 0.5·F_grav) (低推力减速)
+
+8.4 运动方程 (逐帧积分, Δt = 1s)
+
+  净力:     ΣF = F_thrust - F_drag - F_grav
+  加速度:   a = ΣF / m_total               [m/s²]
+  新速度:   v' = max(0, v + a × Δt)        [m/s]
+  位移:     Δs = v' × Δt                    [m]
+  位置插值: P = P_origin + (P_dest - P_origin) × fraction
+
+8.5 功耗模型
+
+  瞬时功耗 = P_hover × 0.1 + P_flight × 0.9 + |ΣF| × v / η
+  (η = 0.7 推进效率)
+
+  电量消耗 = 瞬时功耗 × Δt / 3600  [Wh/s]
+  剩余电量 = (C_total - Σ消耗) / C_total × 100%
+
+───────────────────────────────────────────────────────────────
+九、前端组件架构
+───────────────────────────────────────────────────────────────
+
+9.1 组件树
+
+  App
+  ├─ Layout.Header (标题栏)
+  ├─ Layout
+  │   ├─ Sider (340px 左侧面板)
+  │   │   ├─ DronePanel (飞行器管理 Tab)
+  │   │   │   ├─ SearchBar + 新增按钮
+  │   │   │   ├─ DroneCard[] (点击选中)
+  │   │   │   └─ DroneEditModal (新增/编辑表单)
+  │   │   └─ MissionPanel (任务创建 Tab)
+  │   │       ├─ DroneSelector (已分配过滤)
+  │   │       ├─ CargoForm (货物/时效)
+  │   │       ├─ CoordinateButtons (地图点选)
+  │   │       ├─ EnvironmentForm (预设/随机)
+  │   │       └─ CostModal (计费弹窗)
+  │   └─ Content (地图容器)
+  │       └─ ErrorBoundary
+  │           └─ LeafletMap
+  │               ├─ TileLayer (OSM 底图)
+  │               ├─ DroneMarker[] (飞行器图标)
+  │               ├─ FlightPath[] (轨迹线)
+  │               └─ StartMarker / EndMarker
+  ├─ Footer (模拟控制条)
+  │   └─ ControlBar (开始/暂停/重置/倍速)
+  └─ MonitorDrawer (右侧遥测面板)
+      └─ TelemetryPanel (6 模块)
+
+9.2 状态管理
+
+  采用 React useState + 属性下传模式 (无额外状态库):
+
+  App 层集中管理:
+    drones             飞行器列表
+    missions           任务列表
+    selectedDrone      当前选中飞行器
+    telemetryMap       Map<droneId, Telemetry> (Socket.IO 推送)
+    startPoint         地图起点坐标
+    endPoint           地图终点坐标
+    mapMode            view | pick-start | pick-end
+    activeMissions     Set<missionId> (运行中模拟)
+    speedMultiplier    模拟倍速 (1x/2x/5x/10x)
+
+9.3 地图可视化层级 (由底向上)
+
+  Layer 0: OSM 瓦片底图 (L.tileLayer)
+  Layer 1: 环境热力图 (Leaflet.heat, 可选)
+  Layer 2: GeoJSON 自定义图层 (禁飞区/建筑, 可选)
+  Layer 3: 起终点标记 (L.divIcon, 绿色 S / 红色 E)
+  Layer 4: 飞行轨迹线 (L.polyline × 2, 已飞/剩余)
+  Layer 5: 飞行器实时标记 (L.divIcon, 按状态着色)
+
+───────────────────────────────────────────────────────────────
+十、快速启动
+───────────────────────────────────────────────────────────────
+
+10.1 安装依赖 (仅首次)
+
+  cd "E:\my_project\low-altitude economy\server"
+  npm install
+
+  cd "E:\my_project\low-altitude economy\client"
+  npm install
+
+10.2 启动服务
+
+  终端 1 (后端):
+    node "E:\my_project\low-altitude economy\server\src\index.js"
+
+  终端 2 (前端):
+    cd "E:\my_project\low-altitude economy\client"
+    npx vite
+
+  浏览器访问: http://localhost:5173
+
+10.3 可选: MongoDB 持久化
+
+  启动本地 MongoDB (默认端口 27017):
+    mongod --dbpath <数据目录>
+
+  后端启动后若连接成功，飞行器和任务数据将持久化存储。
+  若未安装 MongoDB，系统自动降级为内存存储，内置 3 架默认飞行器。
+
+───────────────────────────────────────────────────────────────
+十一、默认演示数据
+───────────────────────────────────────────────────────────────
+
+系统内置 3 架虚拟飞行器 (无需数据库):
+
+  UAV-001  HeavyLift X6  载重 15kg  巡航 60km/h  航程 50km
+  UAV-002  Scout Mini     载重  5kg  巡航 40km/h  航程 30km
+  UAV-003  CargoPro Z     载重 25kg  巡航 55km/h  航程 80km
+
+  默认位置: 北京市中心区域 (39.90°N, 116.40°E)
+  地图默认缩放级别: 13 (城区级别)
+
+───────────────────────────────────────────────────────────────
+十二、项目目录结构
+───────────────────────────────────────────────────────────────
+
+low-altitude economy/
+├── server/
+│   ├── package.json
+│   └── src/
+│       ├── index.js             服务入口, 种子数据
+│       ├── db.js                MongoDB 连接
+│       ├── store.js             内存共享存储
+│       ├── models/
+│       │   ├── drone.js         飞行器 Mongoose Schema
+│       │   └── mission.js       任务 Mongoose Schema
+│       ├── routes/
+│       │   ├── drones.js        飞行器 CRUD API
+│       │   └── missions.js      任务 API + 模拟控制
+│       └── services/
+│           ├── billing.js       计费算法 (Haversine + 五维风险)
+│           ├── physics.js       物理引擎 (气动 + 运动 + 功耗)
+│           └── simulation.js    模拟调度器 (定时器 + 推送)
+├── client/
+│   ├── package.json
+│   ├── vite.config.ts           Vite 配置 + API 代理
+│   ├── tsconfig.json
+│   ├── index.html
+│   └── src/
+│       ├── main.tsx             入口
+│       ├── App.tsx              主布局 + 状态管理
+│       ├── App.css              全局样式
+│       ├── vite-env.d.ts
+│       ├── types/index.ts       TypeScript 类型定义
+│       ├── api/index.ts         REST API 客户端
+│       ├── hooks/useSocket.ts   WebSocket Hook
+│       └── components/
+│           ├── DronePanel/      飞行器管理面板
+│           ├── MissionPanel/    任务创建面板
+│           ├── LeafletMap/      地图可视化
+│           ├── ControlBar/      模拟控制条
+│           ├── MonitorDrawer/   遥测监控侧边栏
+│           └── CostModal/       费用明细弹窗
+└── .gitignore

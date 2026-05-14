@@ -1,0 +1,17 @@
+{
+  "name": "low-altitude-economy-server",
+  "version": "1.0.0",
+  "description": "低空飞行器运输调度与计费模拟平台 - 后端服务",
+  "main": "src/index.js",
+  "scripts": {
+    "dev": "node src/index.js",
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2",
+    "mongoose": "^8.1.0",
+    "socket.io": "^4.7.4",
+    "uuid": "^9.0.0"
+  }
+}
