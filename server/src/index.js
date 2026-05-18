@@ -7,6 +7,7 @@ const path = require('path');
 const { connectDB } = require('./db');
 const dronesRouter = require('./routes/drones');
 const missionsRouter = require('./routes/missions');
+const aiRouter = require('./routes/ai');
 const store = require('./store');
 
 function seedDefaultDrones() {
@@ -19,6 +20,7 @@ function seedDefaultDrones() {
         status: 'idle', currentPosition: { lng: 116.3974, lat: 39.9087, alt: 0 },
         windResistance: 12, tempRange: { min: -10, max: 45 },
         mass: 8, frontalArea: 0.12, dragCoefficient: 0.3, thrustMax: 20,
+        supportsCargoSplit: true,
       },
       {
         id: 'UAV-002', name: 'UAV-002', model: 'Scout Mini',
@@ -27,6 +29,7 @@ function seedDefaultDrones() {
         status: 'idle', currentPosition: { lng: 116.4200, lat: 39.9200, alt: 0 },
         windResistance: 10, tempRange: { min: -5, max: 40 },
         mass: 3, frontalArea: 0.06, dragCoefficient: 0.25, thrustMax: 8,
+        supportsCargoSplit: true,
       },
       {
         id: 'UAV-003', name: 'UAV-003', model: 'CargoPro Z',
@@ -35,6 +38,7 @@ function seedDefaultDrones() {
         status: 'idle', currentPosition: { lng: 116.3800, lat: 39.8800, alt: 0 },
         windResistance: 15, tempRange: { min: -15, max: 50 },
         mass: 18, frontalArea: 0.22, dragCoefficient: 0.35, thrustMax: 40,
+        supportsCargoSplit: true,
       },
     );
     console.log('[DB] Seeded 3 default drones into memory');
@@ -53,6 +57,7 @@ app.set('io', io);
 
 app.use('/api/drones', dronesRouter);
 app.use('/api/missions', missionsRouter);
+app.use('/api/ai', aiRouter);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });

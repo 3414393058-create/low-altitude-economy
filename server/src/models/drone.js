@@ -12,7 +12,7 @@ const droneSchema = new mongoose.Schema({
   flightPower: { type: Number, required: true },
   status: {
     type: String,
-    enum: ['idle', 'in-flight', 'charging'],
+    enum: ['idle', 'in-flight', 'charging', 'reserved'],
     default: 'idle'
   },
   currentPosition: {
@@ -29,6 +29,7 @@ const droneSchema = new mongoose.Schema({
   frontalArea: { type: Number, default: 0.12 },
   dragCoefficient: { type: Number, default: 0.3 },
   thrustMax: { type: Number, default: 20 },
+  supportsCargoSplit: { type: Boolean, default: true },
   createdAt: { type: Date, default: Date.now }
 });
 

@@ -19,7 +19,7 @@ export interface Drone {
   batteryCapacity: number;
   hoverPower: number;
   flightPower: number;
-  status: 'idle' | 'in-flight' | 'charging';
+  status: 'idle' | 'in-flight' | 'charging' | 'reserved';
   currentPosition: Position;
   windResistance: number;
   tempRange: TempRange;
@@ -27,6 +27,9 @@ export interface Drone {
   frontalArea: number;
   dragCoefficient: number;
   thrustMax: number;
+  supportsCargoSplit?: boolean;
+  currentBattery?: number;
+  currentMissionId?: string;
   createdAt?: string;
 }
 
@@ -114,4 +117,37 @@ export interface Telemetry {
     cargoWeight: number;
   };
   environment: Environment;
+}
+
+export interface AIConfig {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+}
+
+export interface AIMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: number;
+  quoteId?: string;
+  plan?: any;
+}
+
+export interface ChatResponse {
+  success: boolean;
+  message: string;
+  action?: 'text' | 'tool_results';
+  sessionId: string;
+  needConfig?: boolean;
+  config?: { endpoint: string; apiKey: string; model: string; hasKey: boolean };
+}
+
+export interface AlertEvent {
+  droneId: string;
+  missionId: string;
+  timestamp: number;
+  type: string;
+  severity: 'warning' | 'error';
+  message: string;
 }

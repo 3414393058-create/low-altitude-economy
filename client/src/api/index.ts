@@ -12,7 +12,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
-import type { Drone, Mission } from '../types';
+import type { Drone, Mission, AIConfig, ChatResponse } from '../types';
 
 export const api = {
   getDrones: () => request<Drone[]>('/drones'),
@@ -33,4 +33,13 @@ export const api = {
   deleteMission: (id: string) => request<any>(`/missions/${id}`, { method: 'DELETE' }),
 
   getActiveSimulations: () => request<any[]>('/missions/active/list'),
+
+  aiChat: (data: { sessionId?: string; message: string; history?: any[]; config?: AIConfig }) =>
+    request<ChatResponse>('/ai/chat', { method: 'POST', body: JSON.stringify(data) }),
+
+  aiConfirm: (data: { quoteId: string; sessionId?: string }) =>
+    request<any>('/ai/confirm', { method: 'POST', body: JSON.stringify(data) }),
+
+  aiConfig: (data: AIConfig) =>
+    request<any>('/ai/config', { method: 'POST', body: JSON.stringify(data) }),
 };

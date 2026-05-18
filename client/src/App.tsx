@@ -1,13 +1,14 @@
-import { useState, useEffect, useCallback, useRef, Component } from 'react';
-import { Layout, message, Typography, Button } from 'antd';
+import { useState, useEffect, useCallback, useMemo, Component } from 'react';
+import { Layout, message, Typography } from 'antd';
 import { DronePanel } from './components/DronePanel';
 import { MissionPanel } from './components/MissionPanel';
+import { AIPanel } from './components/AIPanel';
 import { LeafletMap } from './components/LeafletMap';
 import { ControlBar } from './components/ControlBar';
 import { MonitorDrawer } from './components/MonitorDrawer';
 import { useSocket } from './hooks/useSocket';
 import { api } from './api';
-import type { Drone, Mission, Telemetry, Position } from './types';
+import type { Drone, Mission, Telemetry, Position, AlertEvent } from './types';
 import './App.css';
 
 const { Text } = Typography;
@@ -36,7 +37,8 @@ export default function App() {
   const [selectedMission, setSelectedMission] = useState<Mission | null>(null);
   const [telemetryMap, setTelemetryMap] = useState<Map<string, Telemetry>>(new Map());
   const [monitorDroneId, setMonitorDroneId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'drones' | 'mission'>('drones');
+  const [activeTab, setActiveTab] = useState<'drones' | 'mission' | 'ai'>('drones');
+  const [alerts, setAlerts] = useState<AlertEvent[]>([]);
   const [activeMissions, setActiveMissions] = useState<Set<string>>(new Set());
   const [startPoint, setStartPoint] = useState<Position | null>(null);
   const [endPoint, setEndPoint] = useState<Position | null>(null);
@@ -52,7 +54,8 @@ export default function App() {
         throw new Error('empty');
       }
     } catch (err: any) {
-      message.info('使用本地默认飞行器数据');
+      console.error('Failed to load drones:', err);
+      message.warning(`无法加载飞行器数据，使用本地默认数据`);
       setDrones(getDefaultDrones());
     }
   }, []);
@@ -61,7 +64,9 @@ export default function App() {
     try {
       const data = await api.getMissions();
       setMissions(Array.isArray(data) ? data : []);
-    } catch { /* ignore */ }
+    } catch (err: any) {
+      console.error('Failed to load missions:', err);
+    }
   }, []);
 
   useEffect(() => { loadDrones(); loadMissions(); }, [loadDrones, loadMissions]);
@@ -74,7 +79,14 @@ export default function App() {
     });
   }, []);
 
-  useSocket(handleTelemetry);
+  const handleAlert = useCallback((data: AlertEvent) => {
+    setAlerts(prev => [...prev.slice(-49), data]);
+  }, []);
+
+  useSocket({
+    onTelemetry: handleTelemetry,
+    onAlert: handleAlert,
+  });
 
   const handleSelectDrone = (drone: Drone) => {
     setSelectedDrone(drone);
@@ -148,10 +160,13 @@ export default function App() {
     ? missions.find(m => m.droneId === monitorDroneId && m.status === 'in-progress')
     : null;
 
-  const missionTelemetryMap = new Map<string, Telemetry>();
-  telemetryMap.forEach((t) => {
-    missionTelemetryMap.set(t.missionId, t);
-  });
+  const missionTelemetryMap = useMemo(() => {
+    const map = new Map<string, Telemetry>();
+    telemetryMap.forEach((t) => {
+      map.set(t.missionId, t);
+    });
+    return map;
+  }, [telemetryMap]);
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -175,9 +190,15 @@ export default function App() {
             >
               任务创建
             </button>
+            <button
+              className={`sider-tab ${activeTab === 'ai' ? 'active' : ''}`}
+              onClick={() => setActiveTab('ai')}
+            >
+              AI 助手
+            </button>
           </div>
           <div className="sider-content">
-            {activeTab === 'drones' ? (
+            <div style={{ display: activeTab === 'drones' ? 'flex' : 'none', flexDirection: 'column', height: '100%' }}>
               <DronePanel
                 drones={drones}
                 selectedDrone={selectedDrone}
@@ -186,7 +207,8 @@ export default function App() {
                 telemetryMap={telemetryMap}
                 onMonitorDrone={setMonitorDroneId}
               />
-            ) : (
+            </div>
+            <div style={{ display: activeTab === 'mission' ? 'flex' : 'none', flexDirection: 'column', height: '100%' }}>
               <MissionPanel
                 drones={drones}
                 startPoint={startPoint}
@@ -199,7 +221,13 @@ export default function App() {
                 onMissionDeleted={() => { loadDrones(); loadMissions(); }}
                 missions={missions}
               />
-            )}
+            </div>
+            <div style={{ display: activeTab === 'ai' ? 'flex' : 'none', flexDirection: 'column', height: '100%' }}>
+              <AIPanel
+                alerts={alerts}
+                onMissionCreated={() => { loadDrones(); loadMissions(); }}
+              />
+            </div>
           </div>
         </Sider>
         <Content className="map-container">

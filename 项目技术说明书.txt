@@ -3,7 +3,7 @@
   Low-Altitude UAV Transport Scheduling & Billing Simulation Platform
 ═══════════════════════════════════════════════════════════════
 
-版本: 1.0.0
+版本: 1.1.0
 许可: MIT
 作者: 操作员系统
 
@@ -465,3 +465,432 @@ low-altitude economy/
 │           ├── MonitorDrawer/   遥测监控侧边栏
 │           └── CostModal/       费用明细弹窗
 └── .gitignore
+
+───────────────────────────────────────────────────────────────
+十三、AI 智能调度模块 (v1.1.0 新增)
+───────────────────────────────────────────────────────────────
+
+13.1 模块概述
+
+本模块为平台引入 AI 自然语言交互能力，用户通过对话即可实现：
+  ● 重物拆分运输 —— 单件货物超过单机载重，AI 自动规划多机协同
+  ● 自然语言创建任务 —— 描述起终点和货物，AI 自动分配飞行器、
+    查询真实天气、计算费用，确认后执行
+  ● 任务生命周期管理 —— 进度查询、异常告警、取消任务
+
+核心设计原则：AI 是"推理引擎"，后端是"真理之源"。
+所有数值计算、物理校验、并发控制均由后端确定性算法完成，
+AI 不参与任何数值推导，只负责理解意图和展示结果。
+
+13.2 技术架构
+
+      用户 (自然语言)
+        │
+        ▼
+  ┌─────────────┐    POST /api/ai/chat    ┌──────────────────┐
+  │  AIPanel (UI)│◄─────────────────────►│  ai.js (抽象层)   │
+  │  左侧第3Tab  │                        │  OpenAI兼容协议   │
+  └─────┬───────┘                        └────────┬─────────┘
+        │                                          │
+        │ 用户配置: 端点/Key/模型                      │
+        │                                          ▼
+        │                               ┌────────────────────┐
+        │                               │  用户自选 AI 提供商  │
+        │                               │  DeepSeek / OpenAI  │
+        │                               │  Ollama / 任意兼容   │
+        │                               └────────┬───────────┘
+        │                                          │
+        │                              ┌───────────┴───────────┐
+        │                              │  后端注入 (不可绕过)    │
+        │                              │  · System Prompt      │
+        │                              │  · Function Defs      │
+        │                              │  · 参数二次校验        │
+        │                              └───────────┬───────────┘
+        │                                          │
+        ▼                                          ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │                      三层校验层                               │
+  │  第1层: 合法性 (NaN/Infinity/负数/零值/范围)                   │
+  │  第2层: 同源性 (后端重算,不信任AI任何数值)                     │
+  │  第3层: 精度修复 (epsilon比较,四舍五入,累积误差消除)           │
+  ├─────────────────────────────────────────────────────────────┤
+  │   cargo-split.js  │  billing.js  │  validation.js  │  quote-store.js  │
+  │   确定性拆分算法    │  计费引擎    │  硬约束校验       │  两阶段提交       │
+  └─────────────────────────────────────────────────────────────┘
+
+13.3 新增文件清单
+
+server/src/
+├── services/
+│   ├── ai.js             AI 抽象层, 支持任意 OpenAI 兼容 API
+│   ├── cargo-split.js    确定性重物拆分算法 (贪心+航程+粒度校验)
+│   ├── weather.js        真实天气服务 (5点航线采样+风险评级)
+│   ├── quote-store.js    报价单管理 (30s TTL, CAS乐观锁)
+│   ├── validation.js     三层数值校验 + 硬约束校验 + 参数边界表
+│   └── audit.js          审计日志 (内存环形缓冲500条, 按天轮转文件)
+├── routes/
+│   └── ai.js             AI 对话/配置 REST 端点
+└── skills/
+    ├── system-prompt.js   System Prompt (不可绕过的硬约束规则)
+    └── function-defs.js   Function Calling 工具定义 (严格白名单)
+
+client/src/
+└── components/
+    └── AIPanel/           AI 助手 Tab (API配置 + 聊天界面 + 确认按钮)
+
+13.4 AI 可调用工具清单
+
+  ┌────────────────────┬──────────┬──────────────────────────────┐
+  │ 工具名              │ 计算主体  │ 说明                          │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ list_drones        │ 后端      │ 获取全量飞行器画像             │
+  │                    │          │ (含 currentBattery,            │
+  │                    │          │  currentMissionId,             │
+  │                    │          │  supportsCargoSplit)           │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ split_cargo        │ 后端独占* │ AI只传{totalWeight,origin,    │
+  │                    │          │ dest}, 后端算法独占拆分逻辑     │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ get_route_weather  │ 后端+API │ 5点航线采样 → 风险评级          │
+  │                    │          │ (no-go/high/medium/low)        │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ calculate_billing  │ 后端独占* │ 计费公式含航线风险因子          │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ propose_plan       │ 后端      │ 生成 quote_id + 完整计划+费用   │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ confirm_plan       │ 前端按钮* │ AI不可调用, 必须用户UI点击     │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ get_mission_status │ 后端      │ 进度/位置/电量/异常告警         │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ list_missions      │ 后端      │ 按状态筛选任务列表              │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ cancel_mission     │ 后端      │ 停止模拟 + 释放飞行器           │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ set_simulation_params│ 后端    │ 模拟覆盖环境参数                │
+  ├────────────────────┼──────────┼──────────────────────────────┤
+  │ reset_simulation_params│ 后端  │ 恢复真实天气                    │
+  └────────────────────┴──────────┴──────────────────────────────┘
+
+  * 标注"后端独占"的工具: AI 不可参与数值推导, 只传入意图参数
+  * 标注"前端按钮"的工具: 不出现在 Function Definitions 中, AI 无法调用
+
+13.5 意图模型 — AI只传意图, 不传方案
+
+为消除 AI 幻觉对业务决策的污染, 所有核心决策由后端确定:
+
+  ❌ 禁止: AI 输出拆分方案 (哪架运多少、走什么路径)
+  ✅ 允许: AI 调用 split_cargo({ totalWeight: 80, origin, dest })
+           → 后端 cargo-split.js 独占拆分 → 返回确定性结果
+           → AI 仅转述结果给用户
+
+  ❌ 禁止: AI 自行计算距离/费用
+  ✅ 允许: AI 调用 calculate_billing(任务参数)
+           → 后端 billing.js 重算一切 → 返回计费结果
+
+  ❌ 禁止: AI 在对话中说"用户已确认"并自行调用 confirm
+  ✅ 允许: AI 展示计划 → 用户点击前端[确认]按钮 → 前端调 confirm_plan
+
+13.6 两阶段提交与乐观锁 (防竞态)
+
+                ┌──────────┐
+                │ AI 生成计划│
+                └────┬─────┘
+                     ▼
+  ┌─────────────────────────────────────┐
+  │ 阶段1: propose_plan                 │
+  │  · 计算拆分方案 + 计费                │
+  │  · 标记所有涉及飞行器 status →        │
+  │    'reserved' (CAS乐观锁, 15s TTL)   │
+  │  · 生成 quote_id + 30s 有效期        │
+  │  · 返回完整计划给用户确认              │
+  └────────────────┬────────────────────┘
+                   ▼
+          ┌─── 用户确认? ───┐
+          │                 │
+          ▼ 是              ▼ 否/超时
+  ┌──────────────┐   ┌──────────────┐
+  │ 阶段2: confirm│   │ 自动释放预留   │
+  │  · 重拉天气    │   │ status→idle  │
+  │  · 重拉飞行器  │   │ 删除 quote   │
+  │  · 差异比对    │   └──────────────┘
+  │  · 无差异→执行 │
+  │  · 有差异→拒绝 │
+  │    +返回新报价  │
+  └──────────────┘
+
+飞行器状态新增:
+
+  idle      空闲可用
+  reserved  被报价单临时锁定 (15s 内不可被其他请求抢占)
+  in-flight 正在执行任务
+  charging  充电中
+
+自动回收: 每10秒扫描, 释放过期的 reserved 飞行器
+
+13.7 重物拆分算法 (cargo-split.js)
+
+输入: totalWeight, origin, destination, availableDrones[]
+流程:
+  1. 过滤 status === 'idle' 且 supportsCargoSplit === true 的飞行器
+  2. 按 maxPayload 降序排列 (大载重优先, 减少飞行器数量)
+  3. 贪心分配:
+     for each drone:
+       assignedWeight = min(drone.maxPayload, remainingWeight)
+       校验: assignedWeight >= 0.5kg (不允许细碎分配)
+  4. 航程校验: Haversine距离 × 1.5(实际路径系数) <= drone.maxRange
+  5. 电量校验: 预估功耗 <= currentBattery × 0.8 (20%安全余量)
+  6. 总和校验: ∑assignedWeight === totalWeight (epsilon=1e-9)
+  7. 精度修复: 最后一份 = totalWeight - 前N-1份之和 (消除浮点累积误差)
+  8. 输出: [{ droneId, assignedWeight, path }] 或失败原因
+
+13.8 航线天气服务 (weather.js)
+
+采样策略: 起终点 + 1/4点 + 中点 + 3/4点 (共5个采样点)
+
+输出:
+  {
+    samples: [{ position, temperature, humidity, weather, windSpeed, windDirection }],
+    worstCase: { weather, windSpeed, position },
+    riskLevel: "low" | "medium" | "high" | "no-go",
+    summary: "航线中段有强风(12.5m/s), 后半段有小雨, 建议增加20%时间余量"
+  }
+
+风险评级:
+  no-go:  任一点 雷暴 || 风速 > 飞行器抗风等级
+  high:   大雨 || 雪 || 雾 || 风速 > 抗风等级 × 0.7
+  medium: 小雨 || 湿度 > 85% || 温度超工作范围
+  low:    其余
+
+航线风险附加费 (计费公式新增):
+  riskLevel === 'no-go'  → 拒绝任务
+  riskLevel === 'high'   → ×1.30
+  riskLevel === 'medium' → ×1.10
+  riskLevel === 'low'    → 无附加
+
+完整计费公式:
+  Total = (Base + WeightCost + DistanceCost)
+          × UrgencyFactor × EnvFactor × RouteRiskFactor
+
+13.9 三层数值校验层 (validation.js)
+
+所有 AI 传入的参数在进入业务逻辑前, 必须通过三层校验:
+
+第1层: 合法性校验
+  · 拒绝 NaN / Infinity / -Infinity
+  · 拒绝负数 (重量/距离/时间不可负)
+  · 拒绝零值 (重量/距离不可为0)
+  · 拒绝非数字类型
+  · 拒绝超出参数边界表范围
+
+第2层: 同源性校验 (重算, 不信任)
+  · AI 给的等效距离 → 后端 Haversine 重算
+  · AI 给的计费结果 → 后端 billing.js 重算
+  · AI 给的重量拆分 → 后端 cargo-split.js 重算
+  · 不一致 → 拒绝 + 记录偏差到审计日志
+
+第3层: 精度修复
+  · 浮点比较: Math.abs(a - b) < EPSILON (1e-9)
+  · 重量总和: round(∑分配) === round(总重), 精确到 0.01kg
+  · 统一精度: 所有数值 round(value, 2)
+
+参数边界表:
+  ┌──────────────────┬──────────┬───────────┬──────────┐
+  │ 参数              │ 最小值    │ 最大值     │ 精度      │
+  ├──────────────────┼──────────┼───────────┼──────────┤
+  │ cargoWeight      │ 0.01 kg  │ 100000 kg │ 0.01     │
+  │ lat              │ -90      │ 90        │ 微度      │
+  │ lng              │ -180     │ 180       │ 微度      │
+  │ alt              │ 0        │ 10000 m   │ 0.1      │
+  │ requiredTime     │ 0.01 h   │ 720 h     │ 0.01     │
+  │ temperature      │ -60 ℃   │ 70 ℃      │ 0.1      │
+  │ windSpeed        │ 0        │ 50 m/s    │ 0.1      │
+  │ humidity         │ 0%       │ 100%      │ 1        │
+  │ batteryCapacity  │ 1 Wh     │ 100000 Wh │ 1        │
+  │ maxPayload       │ 0.1 kg   │ 100000 kg │ 0.1      │
+  └──────────────────┴──────────┴───────────┴──────────┘
+
+13.10 零信任执行 — 执行时完全重拉数据
+
+execute_plan 流程:
+
+  1. 加载报价单 quote (只读意图, 不用其快照数据)
+  2. 重新调用 list_drones()          ← 拿当前真实状态
+  3. 重新调用 get_route_weather()    ← 拿当前真实天气
+  4. 重新调用 calculate_billing()    ← 用新鲜数据重算
+  5. 重跑 cargo-split.js             ← 确认拆分仍最优
+  6. 差异比对 (天气变化? 飞行器被占? 费用波动?)
+     ├─ 无差异 → 原子执行所有任务
+     └─ 有差异 → 拒绝执行, 返回差异报告 + 新报价
+
+此设计确保: AI 在对话中对天气/状态的描述仅用于展示,
+执行时完全抛开 AI 叙述, 从源头重拉一切数据。
+
+13.11 环境参数分层
+
+真实观测层 (只读, 用户不可修改):
+  · 来自天气 API 的实际温度/湿度/风速/天气类型
+
+模拟覆盖层 (用户可通过 set_simulation_params 设定):
+  · overrideTemperature / overrideWindSpeed / overrideWeather
+  · 仅影响当前会话的后续任务
+  · 计费明细中显式标注来源 (weather_api / override / default)
+
+优先级: 模拟覆盖 > 真实观测 > 默认值
+
+使用场景: 用户可模拟极端天气条件测试系统响应
+  例: "假设今天有8级大风(20m/s), 帮我算一下运10kg要多少钱"
+
+13.12 安全防护
+
+输入隔离:
+  · System Prompt 永远前置, 不可被用户输入覆盖
+  · 用户输入包裹在 [USER_INPUT_BEGIN]...[USER_INPUT_END] 分隔符内
+  · 拒绝 AI 绕过 System Prompt 的所有尝试
+
+输出约束:
+  · 仅允许 Function Calling 工具调用 + 特定确认话术
+  · 非物流相关输出 → 替换为 "抱歉,我无法回答与无人机物流调度无关的问题"
+  · 验证每个工具调用的参数 schema (类型/范围/必填字段)
+
+API Key 保护:
+  · 前端显示遮罩: sk-●●●●●●●●a3f2 (仅显示后4位)
+  · 禁止 console.log / 错误日志输出 Key
+  · .gitignore 确保 .env 不进入版本控制
+  · 前端仅存内存, 不写 localStorage
+
+13.13 审计日志 (audit.js)
+
+存储策略:
+  · 内存环形缓冲区: 保留最近 500 条
+  · 文件日志: 按天轮转, 保留最近 7 天, 单文件上限 10MB
+  · 启动自动清理: 启动时扫除过期日志文件
+  · 遥测帧数据: 不落盘 (仅保留 error/warn 级别)
+
+每条日志包含:
+  · sessionId / userId / timestamp
+  · 操作类型: ai_request | tool_call | execute | alert | cancel
+  · 工具名 + 参数 (脱敏) + 结果
+  · 受影响实体: drones[], missions[], quoteId
+  · 费用追踪: costTotal
+
+查询端点 (调试用):
+  GET /api/audit?sessionId=xxx    按会话查询
+  GET /api/audit?missionId=xxx    按任务反查
+  GET /api/audit?droneId=xxx      按飞行器反查
+
+13.14 异常告警与任务生命周期
+
+仿真过程中逐秒检测:
+  · 电量 < 40% → emit 'simulation:alert' { type:'battery_low', severity:'warning' }
+  · 电量 < 15% → emit 'simulation:alert' { type:'battery_critical', severity:'error' }
+  · 风速 > 飞行器抗风等级 → 自动暂停 + emit 'simulation:alert'
+  · 实际速度 < 巡航速度×0.3 持续30s → emit 'simulation:alert' { type:'stall_risk' }
+
+新增 Socket.IO 事件:
+  simulation:alert       飞行异常告警
+  simulation:completed   任务完成
+  simulation:cancelled   任务被取消
+
+任务生命周期 API:
+  get_mission_status → 进度/位置/电量/ETA/alerts[]
+  cancel_mission    → 停止模拟 + 释放飞行器 + 已计费部分不退
+
+13.15 AI 提供商可插拔配置
+
+采用 OpenAI 兼容协议抽象层, 用户自由选择 AI 提供商:
+
+  端点:  https://api.deepseek.com   (默认)
+         https://api.openai.com
+         http://localhost:11434     (Ollama 本地)
+
+  模型:  deepseek-chat (默认)
+         gpt-4o / gpt-4o-mini
+         qwen2.5 / llama3  (Ollama)
+
+  配置:  用户在 AIPanel 填写 端点 + API Key + 模型
+         每次请求独立携带配置, 无需重启服务
+         不配也能用, 默认指向 DeepSeek
+
+后端始终注入 System Prompt + Function Definitions,
+无论用户使用哪种 AI, 游戏规则由后端决定。
+
+13.16 System Prompt 硬性规则摘要
+
+  1. 做任何分配决策前, 必须先调用 list_drones
+  2. 分配重量 <= maxPayload (不允许超载)
+  3. 航程约束: Haversine×1.5 <= maxRange
+  4. 电量约束: 预估功耗 <= currentBattery×0.8
+  5. 只使用 status === 'idle' 的飞行器
+  6. 只使用 supportsCargoSplit === true 的飞行器参与拆分
+  7. 禁止自行计算计费, 必须通过 calculate_billing
+  8. 禁止自行估算距离, 必须通过 calculate_distance
+  9. 执行前必须展示完整计划并等待用户确认
+  10. 超出能力范围的请求, 直接告知无法完成
+  11. 创建任务前必须调用 get_route_weather
+  12. riskLevel === 'no-go' 时告知用户无法执行
+  13. riskLevel === 'high' 时提示风险及费用上浮
+  14. 不可假设飞行器空闲, status 必须严格为 'idle'
+  15. 计划展示时必须包含 quote_id 和有效期
+  16. 所有重量精确到 0.01kg
+  17. 任何数值计算均由后端完成, AI 不参与数值推导
+  18. 收到 simulation:alert 时主动告知用户异常
+
+13.17 用户交互流程
+
+案例1: 重物拆分运输
+
+  用户: "把80kg从北京国贸运到中关村, 2小时内到达"
+    → AI 调用 list_drones → 发现3架总载重45kg, 不够
+    → AI 调用 split_cargo({totalWeight:80, origin, dest})
+      → cargo-split.js: 贪心分配 → 需要5架, 当前仅3架, 自动创建2架
+      → 校验: 每份≥0.5kg, 航程OK, 电量OK
+    → AI 调用 get_route_weather → 航线中段有小雨, risk=medium
+    → AI 调用 calculate_billing ×5 → 总费用¥1,234.56
+    → AI 调用 propose_plan → 生成 quote: "Q-1712345678-a3f2", 30s有效
+    → AI: "已规划5架飞行器(UAV-001/002/003 + 新创建的UAV-004/005),
+           总费用¥1,234.56, 航线中段有小雨(费用含10%风险附加),
+           报价有效期30秒, 是否需要执行?"
+    → 用户点击[确认执行]
+      → confirm_plan("Q-1712345678-a3f2")
+        → 重拉天气/飞行器状态 → 无差异
+        → 原子执行: 5个任务同时启动模拟
+    → 用户点击[取消]
+      → 自动释放5架 reserved 飞行器 → status→idle
+
+案例2: 自然语言创建单任务
+
+  用户: "帮我从A点送5kg货物到B点, 越快越好"
+    → AI 调用 get_route_weather(A,B) → risk:low, 天气晴好
+    → AI 调用 list_drones → 筛选 idle 且 maxPayload≥5kg
+    → AI: "UAV-002 Scout Mini 可用, 载重5kg, 费用¥xxx,
+           天气晴好无风险, 预计xx小时到达, 是否执行?"
+    → 用户点击[确认执行] → confirm_plan → 零信任执行
+
+案例3: 模拟极端天气测试
+
+  用户: "假设8级大风(20m/s), 算一下运10kg从A到B要多少钱"
+    → AI 调用 set_simulation_params({windSpeed:20})
+    → AI 调用 list_drones → UAV-002抗风仅10m/s, 排除
+    → AI 调用 get_route_weather(A,B) → 真实温度+湿度+覆盖风速
+    → AI 调用 calculate_billing → 费用含风险附加 (风速标注为override)
+    → AI: "在20m/s假设下, 仅UAV-001/003可用, 费用¥xxx
+           (风速为模拟覆盖值, 温度/湿度为真实天气), 是否执行?"
+
+案例4: 任务查询与取消
+
+  用户: "UAV-001的任务到哪了?"
+    → AI 调用 get_mission_status → 进度67%, 电量72%, ETA 14:35
+    → AI: "UAV-001已完成67%航程, 剩余约4km, 电量72%充足,
+           预计14:35到达, 当前巡航中"
+
+  用户: "取消这个任务"
+    → AI 调用 cancel_mission → 停止模拟, 释放UAV-001, 已计费不退
+    → AI: "任务已取消, UAV-001释放回空闲状态, 已消耗费用¥45.00不退"
+
+13.18 责任声明
+
+  · 本平台为本地部署仿真工具, 不连接任何真实飞行器硬件
+  · 用户的 AI API Key 及 Token 费用由用户自理
+  · 用户自行承担其 AI 做出的所有调度决策后果
+  · MIT 许可证: 软件按"原样"提供, 不作任何明示或默示保证
+  · 首次启用 AI 功能时需确认使用须知

@@ -17,6 +17,7 @@ const statusMap: Record<string, { color: string; text: string }> = {
   'idle': { color: 'green', text: '待命' },
   'in-flight': { color: 'blue', text: '飞行中' },
   'charging': { color: 'orange', text: '充电中' },
+  'reserved': { color: 'purple', text: '已锁定' },
 };
 
 export function DronePanel({ drones, selectedDrone, onSelect, onSaved, telemetryMap, onMonitorDrone }: Props) {
